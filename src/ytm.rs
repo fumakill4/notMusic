@@ -145,10 +145,41 @@ pub async fn album(api: &Api, id: &str) -> anyhow::Result<Collection> {
 pub async fn paired_song(api: &Api, video_id: &str) -> anyhow::Result<Option<Track>> {
     let body = json!({"videoId": video_id, "isAudioOnly": true, "enablePersistentPlaylistPanel": true});
     let v = api.call_signed_in("next", body).await?;
-    Ok(parse_paired_song(&v, video_id))
+    Ok(parse_paired_counterpart(&v, video_id, "MUSIC_VIDEO_TYPE_ATV"))
 }
 
-fn parse_paired_song(v: &Value, video_id: &str) -> Option<Track> {
+/// The official music video of a song, checking the signed-in counterpart first and
+/// falling back to a signed-out Videos search.
+pub async fn paired_video(api: &Api, song: &Track) -> anyhow::Result<Option<Track>> {
+    if api.account().is_some() {
+        let body = json!({"videoId": song.id, "isAudioOnly": false, "enablePersistentPlaylistPanel": true});
+        if let Ok(v) = api.call_signed_in("next", body).await
+            && let Some(found) = parse_paired_counterpart(&v, &song.id, "MUSIC_VIDEO_TYPE_OMV")
+        {
+            return Ok(Some(found));
+        }
+    }
+    let title = without_artist(&song_title(&song.title), song);
+    let query = match song.artists.first() {
+        Some(a) => format!("{title} {}", a.name),
+        None => title.clone(),
+    };
+    let hits: Vec<Track> = search_as(api, &query, Filter::Videos, false)
+        .await?
+        .iter()
+        .filter_map(|i| list_item(&i["musicResponsiveListItemRenderer"]))
+        .collect();
+    let target_base = base_title(&title);
+    Ok(hits.into_iter().take(8).find(|h| {
+        let h_title = without_artist(&song_title(&h.title), h);
+        !target_base.is_empty()
+            && base_title(&h_title) == target_base
+            && (song.artists.is_empty()
+                || song.artists.iter().any(|a| h.artists.iter().any(|b| same_artist(a, b))))
+    }))
+}
+
+fn parse_paired_counterpart(v: &Value, video_id: &str, want_type: &str) -> Option<Track> {
     let panel = &v["contents"]["singleColumnMusicWatchNextResultsRenderer"]["tabbedRenderer"]["watchNextTabbedResultsRenderer"]["tabs"][0]
         ["tabRenderer"]["content"]["musicQueueRenderer"]["content"]["playlistPanelRenderer"];
     arr(&panel["contents"])
@@ -157,8 +188,13 @@ fn parse_paired_song(v: &Value, video_id: &str) -> Option<Track> {
         .filter(|w| w["primaryRenderer"]["playlistPanelVideoRenderer"]["videoId"] == video_id)
         .flat_map(|w| arr(&w["counterpart"]))
         .map(|c| &c["counterpartRenderer"]["playlistPanelVideoRenderer"])
-        .find(|r| video_type(&[&r["navigationEndpoint"]]) == Some("MUSIC_VIDEO_TYPE_ATV"))
+        .find(|r| video_type(&[&r["navigationEndpoint"]]) == Some(want_type))
         .and_then(panel_item)
+}
+
+#[cfg(test)]
+fn parse_paired_song(v: &Value, video_id: &str) -> Option<Track> {
+    parse_paired_counterpart(v, video_id, "MUSIC_VIDEO_TYPE_ATV")
 }
 
 /// The song version of a music video, by a signed-out search (a signed-in one would
@@ -2009,6 +2045,9 @@ mod tests {
         assert_eq!(parse_paired_song(&v, "raBobo3GZYA"), None);
         // Not in the queue (or a free account's queue, which has no pairs).
         assert_eq!(parse_paired_song(&v, "BeyEGebJ1l4"), None);
+        // A song's counterpart is its official music video (OMV).
+        let mv = parse_paired_counterpart(&v, "raBobo3GZYA", "MUSIC_VIDEO_TYPE_OMV").unwrap();
+        assert_eq!((mv.id.as_str(), mv.music_video), ("BeyEGebJ1l4", true));
     }
 
     #[test]

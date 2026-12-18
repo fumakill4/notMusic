@@ -97,6 +97,8 @@ pub enum Req {
     SaveCollection { id: String, save: bool },
     SetCookie(String),
     Logout,
+    /// Resolve the official music video for a song before opening the video player.
+    WatchVideo { track: Track, start_secs: u64 },
 }
 
 impl Req {
@@ -143,6 +145,7 @@ impl Req {
             Req::SaveCollection { .. } => "Save to library",
             Req::SetCookie(_) => "Sign in",
             Req::Logout => "Sign out",
+            Req::WatchVideo { .. } => "Finding music video",
         }
     }
 
@@ -300,6 +303,8 @@ pub enum Resp {
     /// A past search left the account's history; the list already shows it gone.
     SearchForgotten,
     Error(String),
+    /// Resolved music video ready to open in the video player window.
+    WatchVideo { track_id: String, video_id: String, title: String, start_secs: u64, found_video: bool },
 }
 
 impl Resp {
@@ -850,6 +855,25 @@ impl Backend {
                 Req::Logout => {
                     self.forget_session().await;
                     Resp::LoggedIn(false)
+                }
+                Req::WatchVideo { track, start_secs } => {
+                    let found = ytm::paired_video(api, &track).await.ok().flatten();
+                    match found {
+                        Some(v) => Resp::WatchVideo {
+                            track_id: track.id,
+                            video_id: v.id,
+                            title: v.title,
+                            start_secs,
+                            found_video: true,
+                        },
+                        None => Resp::WatchVideo {
+                            track_id: track.id.clone(),
+                            video_id: track.id,
+                            title: track.title,
+                            start_secs,
+                            found_video: false,
+                        },
+                    }
                 }
             }))
         }

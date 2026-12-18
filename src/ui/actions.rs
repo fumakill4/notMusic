@@ -240,11 +240,22 @@ impl App {
                 } else {
                     0
                 };
-                if is_current && self.audio.status.playing.load(std::sync::atomic::Ordering::Relaxed) {
-                    self.toggle();
+                if track.music_video {
+                    if is_current && self.audio.status.playing.load(std::sync::atomic::Ordering::Relaxed) {
+                        self.toggle();
+                    }
+                    crate::video::spawn(&track.id, &track.title, start_secs, self.backend.login_profile());
+                    self.toast("Opening video player…");
+                } else if is_current && let Some(mv) = self.current().filter(|c| c.music_video && c.id != track.id).cloned() {
+                    if self.audio.status.playing.load(std::sync::atomic::Ordering::Relaxed) {
+                        self.toggle();
+                    }
+                    crate::video::spawn(&mv.id, &mv.title, start_secs, self.backend.login_profile());
+                    self.toast("Opening video player…");
+                } else {
+                    self.backend.request(Req::WatchVideo { track, start_secs });
+                    self.toast("Finding music video…");
                 }
-                crate::video::spawn(&track.id, &track.title, start_secs, self.backend.login_profile());
-                self.toast("Opening video player…");
             }
         }
     }

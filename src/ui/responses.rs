@@ -492,6 +492,17 @@ impl App {
             }
             Resp::LoggedIn(v) => self.on_logged_in(v, now),
             Resp::Error(e) => self.on_error(e),
+            Resp::WatchVideo { track_id, video_id, title, start_secs, found_video } => {
+                let is_current = self.current_id() == Some(track_id.as_str())
+                    || self.playing_track().is_some_and(|p| p.id == track_id);
+                if is_current && self.audio.status.playing.load(std::sync::atomic::Ordering::Relaxed) {
+                    self.toggle();
+                }
+                if !found_video {
+                    self.toast("No music video found; opening track");
+                }
+                crate::video::spawn(&video_id, &title, start_secs, self.backend.login_profile());
+            }
         }
     }
 
