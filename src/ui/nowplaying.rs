@@ -362,7 +362,7 @@ fn marquee_linked_line(
             content.add_space(gap);
         }
     });
-    ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+    ui.ctx().request_repaint();
     (lane, true)
 }
 

@@ -1135,6 +1135,38 @@ pub fn skeleton(ui: &mut Ui, time: f64, rows: usize, card: f32) {
     }
 }
 
+/// Render `notMusic` with `not` as a true superscript using standard ASCII glyphs
+/// (so egui's bundled font never falls back to missing-glyph boxes).
+pub fn brand_job(size: f32, bold: bool, color: Color32, suffix: &str) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    let sup_font = if bold { theme::semibold(size * 0.58) } else { theme::regular(size * 0.58) };
+    let main_font = if bold { theme::bold(size) } else { theme::regular(size) };
+    job.append(
+        "not",
+        0.0,
+        egui::TextFormat {
+            font_id: sup_font,
+            color,
+            valign: egui::Align::TOP,
+            ..Default::default()
+        },
+    );
+    job.append(
+        &format!("Music{suffix}"),
+        0.0,
+        egui::TextFormat {
+            font_id: main_font,
+            color,
+            ..Default::default()
+        },
+    );
+    job
+}
+
+pub fn brand_label(ui: &mut Ui, size: f32, bold: bool, color: Color32, suffix: &str) -> egui::Response {
+    ui.label(brand_job(size, bold, color, suffix))
+}
+
 #[cfg(test)]
 mod shelf_scroll_tests {
     use super::{shelf_page_starts, shelf_page_target};

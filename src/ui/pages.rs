@@ -1162,22 +1162,23 @@ fn settings_body(app: &mut App, ui: &mut Ui) {
     settings_shortcuts(ui);
     ui.add_space(30.0);
     let footer_width = ui.available_width();
-    let version = format!("ⁿᵒᵗMusic v{} (build {})", crate::update::current_version(), crate::BUILD_NUMBER);
+    let version = format!("notMusic v{}", crate::update::current_version());
     let link_style = egui::TextStyle::Button.resolve(ui.style());
     let (version_width, github_width, developer_width) = ui.ctx().fonts_mut(|fonts| {
         (
-            fonts.layout_no_wrap(version.clone(), theme::regular(12.0), theme::text_dim()).size().x,
+            fonts.layout_job(super::widgets::brand_job(12.0, false, theme::text_dim(), &format!(" v{}", crate::update::current_version()))).size().x,
             fonts.layout_no_wrap("GitHub".to_owned(), link_style.clone(), theme::text()).size().x,
             fonts.layout_no_wrap("Developer".to_owned(), link_style, theme::text()).size().x,
         )
     });
+    let _ = &version;
     let row_width = version_width + 12.0 + github_width + 8.0 + developer_width;
     ui.allocate_ui_with_layout(vec2(footer_width, 52.0), egui::Layout::top_down(egui::Align::Center), |ui| {
         // Center with an explicit leading spacer. `Align::Center` on a horizontal
         // layout only centers child contents vertically in egui, not the whole row.
         ui.horizontal(|ui| {
             ui.add_space(((footer_width - row_width) / 2.0).max(0.0));
-            ui.label(egui::RichText::new(version).color(theme::text_dim()).size(12.0));
+            super::widgets::brand_label(ui, 12.0, false, theme::text_dim(), &format!(" v{}", crate::update::current_version()));
             ui.add_space(12.0);
             ui.hyperlink_to("GitHub", "https://github.com/fumakill4/notMusic");
             ui.add_space(8.0);
@@ -1215,7 +1216,8 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
     let mut check = false;
     let mut copy_log = false;
     settings_card(ui, |ui| {
-        setting_row(ui, &format!("ⁿᵒᵗMusic {}", current_version()), Some(&detail), |ui| {
+        let title_ver = format!("notMusic {}", current_version());
+        setting_row(ui, &title_ver, Some(&detail), |ui| {
             if matches!(&state, State::Checking | State::Downloading { .. }) {
                 ui.spinner();
             } else if matches!(&state, State::Available { .. }) {

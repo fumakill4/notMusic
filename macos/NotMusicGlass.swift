@@ -70,14 +70,6 @@ private struct GlassOverlay: View {
                 .fill(.black)
                 .frame(width: hole.width, height: hole.height)
                 .position(center)
-        } else if hole.kind == 2, let text = hole.content {
-            Text(text)
-                .font(.system(size: hole.fontSize, weight: hole.fontWeight == 1 ? .semibold : .regular))
-                .lineLimit(1)
-                .padding(2)
-                .frame(width: hole.width, height: hole.height, alignment: .topLeading)
-                .foregroundStyle(.black)
-                .position(center)
         } else if hole.kind == 3, let name = hole.content, let image = glyphImage(name) {
             Image(nsImage: image)
                 .resizable()

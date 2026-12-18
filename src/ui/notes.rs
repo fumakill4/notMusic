@@ -200,7 +200,10 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
                 ui.label(j);
             });
             ui.add_space(8.0);
-            ui.label(egui::RichText::new(format!("ⁿᵒᵗMusic {}", d.version)).font(theme::bold(26.0)).color(theme::text()));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                super::widgets::brand_label(ui, 26.0, true, theme::text(), &format!(" {}", d.version));
+            });
             ui.add_space(6.0);
             let sub = if d.ready {
                 format!("You're on {}. It's downloaded and installs when you close the app.", crate::update::current_version())
@@ -333,10 +336,20 @@ fn sanitize_notes(md: &str) -> String {
     md.lines()
         .map(|line| {
             let mut out = line.to_owned();
-            for pat in ["BitChord v1.11 / v1.11.1 ", "BitChord v1.11.1 ", "BitChord v1.11 ", "BitChord ", "bitchord ", "BitChord"] {
+            for pat in [
+                "BitChord v1.11 / v1.11.1 ",
+                "BitChord v1.11.1 ",
+                "BitChord v1.11 ",
+                "BitChord ",
+                "bitchord ",
+                "BitChord",
+                "v1.11 / v1.11.1 ",
+                "v1.11.1 ",
+                "v1.11 ",
+            ] {
                 out = out.replace(pat, "");
             }
-            out.replace("notMusic", "ⁿᵒᵗMusic").replace("NotMusic", "ⁿᵒᵗMusic")
+            out.replace("ⁿᵒᵗMusic", "notMusic").replace("NotMusic", "notMusic")
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -370,6 +383,7 @@ mod tests {
         let raw = "What's New in NotMusic 2.0.1\n- Added BitChord v1.11 / v1.11.1 Features";
         let clean = sanitize_notes(raw);
         assert!(!clean.to_lowercase().contains("bitchord"));
-        assert!(clean.contains("ⁿᵒᵗMusic 2.0.1"));
+        assert!(!clean.contains("v1.11"));
+        assert!(clean.contains("notMusic 2.0.1"));
     }
 }
