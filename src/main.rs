@@ -38,6 +38,7 @@ mod tray;
 mod turnstile;
 mod ui;
 mod update;
+mod video;
 mod webmusic;
 mod ytdlp;
 mod ytm;
@@ -74,6 +75,11 @@ fn main() -> eframe::Result {
         if flag == turnstile::FLAG {
             logging::init_child(&data_dir(), "turnstile");
             turnstile::child_main(dir.into());
+            return Ok(());
+        }
+        if flag == video::FLAG {
+            logging::init_child(&data_dir(), "video");
+            video::child_main(dir.into(), args);
             return Ok(());
         }
     }

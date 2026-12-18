@@ -32,6 +32,7 @@ pub struct Stream {
     pub size: u64,
     pub duration_ms: u64,
     pub user_agent: String,
+    pub opus: bool,
     /// youtube.com cookies yt-dlp saved changed, as `Set-Cookie` lines.
     pub replaced: Vec<String>,
 }
@@ -59,11 +60,24 @@ async fn ensure(http: &reqwest::Client, data_dir: &Path) -> anyhow::Result<PathB
     Ok(bin)
 }
 
-pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, video_id: &str) -> anyhow::Result<Stream> {
+pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: Option<&str>, video_id: &str) -> anyhow::Result<Stream> {
     let bin = ensure(http, data_dir).await?;
     let data_dir = data_dir.to_owned();
-    let (cookie, video_id) = (cookie.to_owned(), video_id.to_owned());
-    let mut s = tokio::task::spawn_blocking(move || run(&bin, &data_dir, &video_id, &cookie)).await??;
+    let cookie_owned = cookie.map(str::to_owned);
+    let mut s = match tokio::task::spawn_blocking({
+        let (bin, data_dir, video_id, cookie) = (bin.clone(), data_dir.to_owned(), video_id.to_owned(), cookie_owned.clone());
+        move || run(&bin, &data_dir, &video_id, cookie.as_deref())
+    })
+    .await?
+    {
+        Ok(s) => s,
+        Err(e) if cookie_owned.is_some() => {
+            log::warn!("yt-dlp with cookies failed ({e:#}); retrying without cookies");
+            let (bin, data_dir, video_id) = (bin, data_dir.to_owned(), video_id.to_owned());
+            tokio::task::spawn_blocking(move || run(&bin, &data_dir, &video_id, None)).await??
+        }
+        Err(e) => return Err(e),
+    };
     // The range downloader needs the exact size; yt-dlp sometimes only estimates it.
     if s.size == 0 {
         let head = http.head(&s.url).header("User-Agent", &s.user_agent).send().await?.error_for_status()?;
@@ -74,7 +88,7 @@ pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, vide
     Ok(s)
 }
 
-fn run(bin: &Path, data_dir: &Path, video_id: &str, cookie: &str) -> anyhow::Result<Stream> {
+fn run(bin: &Path, data_dir: &Path, video_id: &str, cookie: Option<&str>) -> anyhow::Result<Stream> {
     // Unique name per call; removed on every exit path by the guard below.
     let nonce = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let jar = data_dir.join(format!("cookies-{nonce}.txt"));
@@ -85,18 +99,48 @@ fn run(bin: &Path, data_dir: &Path, video_id: &str, cookie: &str) -> anyhow::Res
         }
     }
     let _guard = Remove(&jar);
-    let mut txt = String::from("# Netscape HTTP Cookie File\n");
-    for kv in cookie.split(';') {
-        if let Some((k, v)) = kv.trim().split_once('=') {
-            txt.push_str(&format!(".youtube.com\tTRUE\t/\tTRUE\t2147483647\t{k}\t{v}\n"));
+    let has_cookies = if let Some(cookie) = cookie.filter(|c| !c.trim().is_empty()) {
+        let mut txt = String::from("# Netscape HTTP Cookie File\n");
+        for kv in cookie.split(';') {
+            if let Some((k, v)) = kv.trim().split_once('=') {
+                txt.push_str(&format!(".youtube.com\tTRUE\t/\tTRUE\t2147483647\t{k}\t{v}\n"));
+            }
         }
-    }
-    std::fs::write(&jar, txt)?;
+        std::fs::write(&jar, txt)?;
+        true
+    } else {
+        false
+    };
 
     let mut cmd = Command::new(bin);
-    cmd.args(["--js-runtimes", "node", "--no-warnings", "--no-playlist", "--no-cache-dir", "-f", "140/bestaudio[ext=m4a]", "-j", "--cookies"])
-        .arg(&jar)
-        .args(crate::proxy::ytdlp_args())
+    #[cfg(target_os = "macos")]
+    let js_runtime = find_node_macos()
+        .map(|p| format!("node:{}", p.display()))
+        .unwrap_or_else(|| "node".to_owned());
+    #[cfg(not(target_os = "macos"))]
+    let js_runtime = "node".to_owned();
+    #[cfg(target_os = "macos")]
+    {
+        let cur_path = std::env::var("PATH").unwrap_or_default();
+        cmd.env(
+            "PATH",
+            format!("/opt/homebrew/opt/node@24/bin:/opt/homebrew/bin:/usr/local/bin:{cur_path}"),
+        );
+    }
+    cmd.args([
+        "--js-runtimes",
+        &js_runtime,
+        "--no-warnings",
+        "--no-playlist",
+        "--no-cache-dir",
+        "-f",
+        "140/bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio",
+        "-j",
+    ]);
+    if has_cookies {
+        cmd.arg("--cookies").arg(&jar);
+    }
+    cmd.args(crate::proxy::ytdlp_args())
         .arg(format!("https://music.youtube.com/watch?v={video_id}"));
     #[cfg(windows)]
     {
@@ -147,23 +191,41 @@ fn run(bin: &Path, data_dir: &Path, video_id: &str, cookie: &str) -> anyhow::Res
         anyhow::bail!("{}", line.trim_start_matches("ERROR: ").trim());
     }
     let v: Value = serde_json::from_slice(&out.stdout)?;
-    // yt-dlp writes the cookies back, with any Google replaced while it ran.
-    let replaced = std::fs::read_to_string(&jar)
-        .unwrap_or_default()
-        .lines()
-        // HttpOnly cookies (the session ones) may be written as `#HttpOnly_.youtube.com…`.
-        .map(|l| l.strip_prefix("#HttpOnly_").unwrap_or(l))
-        .filter(|l| !l.starts_with('#'))
-        .filter_map(|l| {
-            let f: Vec<&str> = l.split('\t').collect();
-            (f.len() >= 7 && f[0].trim_start_matches('.').eq_ignore_ascii_case("youtube.com")).then(|| format!("{}={}; Domain=.youtube.com", f[5], f[6]))
-        })
-        .collect();
+    let replaced = if has_cookies {
+        std::fs::read_to_string(&jar)
+            .unwrap_or_default()
+            .lines()
+            // HttpOnly cookies (the session ones) may be written as `#HttpOnly_.youtube.com…`.
+            .map(|l| l.strip_prefix("#HttpOnly_").unwrap_or(l))
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| {
+                let f: Vec<&str> = l.split('\t').collect();
+                (f.len() >= 7 && f[0].trim_start_matches('.').eq_ignore_ascii_case("youtube.com")).then(|| format!("{}={}; Domain=.youtube.com", f[5], f[6]))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let ext = v["ext"].as_str().unwrap_or_default();
+    let acodec = v["acodec"].as_str().unwrap_or_default();
     Ok(Stream {
         replaced,
         url: v["url"].as_str().ok_or_else(|| anyhow::anyhow!("yt-dlp returned no URL"))?.to_owned(),
         size: v["filesize"].as_u64().unwrap_or(0),
         duration_ms: v["duration"].as_f64().map_or(0, |d| (d * 1000.0) as u64),
         user_agent: v["http_headers"]["User-Agent"].as_str().unwrap_or_default().to_owned(),
+        opus: ext.eq_ignore_ascii_case("webm") || acodec.contains("opus"),
     })
+}
+
+#[cfg(target_os = "macos")]
+fn find_node_macos() -> Option<PathBuf> {
+    let candidates = [
+        "/opt/homebrew/opt/node@24/bin/node",
+        "/opt/homebrew/opt/node@22/bin/node",
+        "/opt/homebrew/opt/node@20/bin/node",
+        "/opt/homebrew/bin/node",
+        "/usr/local/bin/node",
+    ];
+    candidates.iter().map(PathBuf::from).find(|p| p.is_file())
 }

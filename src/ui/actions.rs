@@ -232,6 +232,20 @@ impl App {
                 }
                 self.play_current_at(at, false);
             }
+            Action::WatchVideo(track) => {
+                let is_current = self.current_id() == Some(track.id.as_str())
+                    || self.playing_track().is_some_and(|p| p.id == track.id);
+                let start_secs = if is_current {
+                    self.audio.status.position().as_secs()
+                } else {
+                    0
+                };
+                if is_current && self.audio.status.playing.load(std::sync::atomic::Ordering::Relaxed) {
+                    self.toggle();
+                }
+                crate::video::spawn(&track.id, &track.title, start_secs, self.backend.login_profile());
+                self.toast("Opening video player…");
+            }
         }
     }
 

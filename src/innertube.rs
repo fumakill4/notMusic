@@ -101,6 +101,10 @@ pub async fn audio_stream(http: &reqwest::Client, video_id: &str, visitor_data: 
         .json()
         .await?;
 
+    extract_audio_stream(&resp, video_id, opus, "visionOS")
+}
+
+fn extract_audio_stream(resp: &Value, video_id: &str, opus: bool, label: &str) -> anyhow::Result<Stream> {
     let status = &resp["playabilityStatus"];
     if status["status"] != "OK" {
         anyhow::bail!(
@@ -116,14 +120,57 @@ pub async fn audio_stream(http: &reqwest::Client, video_id: &str, visitor_data: 
         .iter()
         .find_map(|itag| {
             let f = formats.iter().find(|f| f["itag"] == *itag)?;
-            log::info!("visionOS: {video_id} itag {itag} ({} kbps)", f["averageBitrate"].as_u64().or(f["bitrate"].as_u64()).unwrap_or(0) / 1000);
+            log::info!("{label}: {video_id} itag {itag} ({} kbps)", f["averageBitrate"].as_u64().or(f["bitrate"].as_u64()).unwrap_or(0) / 1000);
             Some(Stream {
                 url: f["url"].as_str()?.to_owned(),
                 size: f["contentLength"].as_str()?.parse().ok()?,
                 duration_ms: f["approxDurationMs"].as_str().and_then(|d| d.parse().ok()).unwrap_or(0),
-                loudness_db: loudness(&resp, f),
+                loudness_db: loudness(resp, f),
                 opus: *itag == 251,
             })
         })
-        .ok_or_else(|| anyhow::anyhow!("no audio stream in visionOS player response"))
+        .ok_or_else(|| anyhow::anyhow!("no audio stream in {label} player response"))
+}
+
+/// Check whether a YouTube/googlevideo stream URL has expired (or will expire within
+/// `margin_secs`) based on its `expire=<unix_secs>` query parameter.
+pub fn url_expired(url: &str, margin_secs: u64) -> bool {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    url_expired_at(url, now, margin_secs)
+}
+
+fn url_expired_at(url: &str, now_secs: u64, margin_secs: u64) -> bool {
+    let Ok(parsed) = url::Url::parse(url) else {
+        return false;
+    };
+    let Some(exp) = parsed
+        .query_pairs()
+        .find_map(|(k, v)| (k == "expire").then(|| v.parse::<u64>().ok()).flatten())
+    else {
+        return false;
+    };
+    now_secs.saturating_add(margin_secs) >= exp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::url_expired_at;
+
+    #[test]
+    fn url_expired_at_respects_expire_param_and_margin() {
+        let u = "https://rr1---sn-abc.googlevideo.com/videoplayback?itag=251&expire=1700000100&sparams=expire";
+        assert!(!url_expired_at(u, 1700000000, 60));
+        assert!(url_expired_at(u, 1700000040, 60));
+        assert!(url_expired_at(u, 1700000100, 0));
+        assert!(url_expired_at(u, 1700000500, 0));
+    }
+
+    #[test]
+    fn url_expired_at_ignores_urls_without_expire() {
+        let u = "https://example.com/stream.flac?token=abc";
+        assert!(!url_expired_at(u, 1700000500, 60));
+    }
 }

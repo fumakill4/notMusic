@@ -1,14 +1,14 @@
 {
   "schema": 1,
-  "version": "2.0.0",
+  "version": "2.0.1",
   "build": 1,
   "buildLabel": "1",
   "revision": "cfef25ef7062",
   "artifacts": [
     {
       "platform": "macos",
-      "name": "NotMusic-v2.0.0-macos-arm64.dmg",
-      "sha256": "7e280716ee4da8883578cdd8f2c755b26cd4a09715f725fbb3577b8a702a82e9",
+      "name": "NotMusic-v2.0.1-macos-arm64.dmg",
+      "sha256": "4fa88fb6a4541a073eb11dab114258e3a3dbe1b39d181b6aa2e28371c3786a78",
       "minimumOS": "macOS 11.0",
       "installation": "mount-and-copy-to-Applications"
     }

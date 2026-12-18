@@ -624,6 +624,9 @@ pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<usize>, 
     if menu_action(ui, Some(icon::THUMBS_DOWN), "Dislike") {
         acts.push(Action::Dislike(t.clone()));
     }
+    if menu_action(ui, Some(icon::PLAY), "Watch video") {
+        acts.push(Action::WatchVideo(t.clone()));
+    }
     ui.separator();
     if menu_action(ui, Some(icon::LIST_PLUS), "Add to playlist") {
         acts.push(Action::AddToPlaylist(vec![t.clone()]));

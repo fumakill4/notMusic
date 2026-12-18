@@ -183,7 +183,7 @@ pub struct NotesDialog {
 
 pub fn dialog(app: &mut App, ctx: &egui::Context) {
     let Some(d) = app.notes_dialog.clone() else { return };
-    let body = app.updater.as_ref().and_then(|u| u.notes(&d.version));
+    let body = app.updater.as_ref().and_then(|u| u.notes(&d.version)).map(|s| sanitize_notes(&s));
     let (mut close, mut restart, mut download) = (false, false, false);
     let accent = app.accent_color();
     let modal = egui::Modal::new(egui::Id::unique("release-notes")).frame(surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
@@ -200,7 +200,7 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
                 ui.label(j);
             });
             ui.add_space(8.0);
-            ui.label(egui::RichText::new(format!("notMusic {}", d.version)).font(theme::bold(26.0)).color(theme::text()));
+            ui.label(egui::RichText::new(format!("ⁿᵒᵗMusic {}", d.version)).font(theme::bold(26.0)).color(theme::text()));
             ui.add_space(6.0);
             let sub = if d.ready {
                 format!("You're on {}. It's downloaded and installs when you close the app.", crate::update::current_version())
@@ -265,7 +265,7 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
 /// "Updated to X" in the corner on the first launch of a new version.
 pub fn card(app: &mut App, ctx: &egui::Context) {
     let Some(version) = app.whats_new.clone() else { return };
-    let Some(md) = app.updater.as_ref().and_then(|u| u.notes(&version)) else { return };
+    let Some(md) = app.updater.as_ref().and_then(|u| u.notes(&version)).map(|s| sanitize_notes(&s)) else { return };
     let (items, more) = summary(&parse(&md));
     if items.is_empty() {
         app.whats_new = None;
@@ -329,6 +329,19 @@ pub fn card(app: &mut App, ctx: &egui::Context) {
     }
 }
 
+fn sanitize_notes(md: &str) -> String {
+    md.lines()
+        .map(|line| {
+            let mut out = line.to_owned();
+            for pat in ["BitChord v1.11 / v1.11.1 ", "BitChord v1.11.1 ", "BitChord v1.11 ", "BitChord ", "bitchord ", "BitChord"] {
+                out = out.replace(pat, "");
+            }
+            out.replace("notMusic", "ⁿᵒᵗMusic").replace("NotMusic", "ⁿᵒᵗMusic")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -350,5 +363,13 @@ mod tests {
         let (items, more) = summary(&parse(MD));
         assert_eq!(items, vec!["Uploads", "Mixes play again", "Icons are centred in their buttons"]);
         assert_eq!(more, 1);
+    }
+
+    #[test]
+    fn sanitize_notes_removes_bitchord_and_normalizes_name() {
+        let raw = "What's New in NotMusic 2.0.1\n- Added BitChord v1.11 / v1.11.1 Features";
+        let clean = sanitize_notes(raw);
+        assert!(!clean.to_lowercase().contains("bitchord"));
+        assert!(clean.contains("ⁿᵒᵗMusic 2.0.1"));
     }
 }

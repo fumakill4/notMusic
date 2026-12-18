@@ -1162,7 +1162,7 @@ fn settings_body(app: &mut App, ui: &mut Ui) {
     settings_shortcuts(ui);
     ui.add_space(30.0);
     let footer_width = ui.available_width();
-    let version = format!("notMusic v{} (build {})", crate::update::current_version(), crate::BUILD_NUMBER);
+    let version = format!("ⁿᵒᵗMusic v{} (build {})", crate::update::current_version(), crate::BUILD_NUMBER);
     let link_style = egui::TextStyle::Button.resolve(ui.style());
     let (version_width, github_width, developer_width) = ui.ctx().fonts_mut(|fonts| {
         (
@@ -1213,8 +1213,9 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
         State::Failed(error) => format!("Couldn’t check for updates: {error}"),
     };
     let mut check = false;
+    let mut copy_log = false;
     settings_card(ui, |ui| {
-        setting_row(ui, &format!("notMusic {}", current_version()), Some(&detail), |ui| {
+        setting_row(ui, &format!("ⁿᵒᵗMusic {}", current_version()), Some(&detail), |ui| {
             if matches!(&state, State::Checking | State::Downloading { .. }) {
                 ui.spinner();
             } else if matches!(&state, State::Available { .. }) {
@@ -1237,7 +1238,18 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
                 }
             }
         });
+        divider(ui);
+        setting_row(ui, "Diagnostics", Some("Copy recent playback and YouTube error logs to the clipboard."), |ui| {
+            if pill(ui, "Copy Log", None, false).clicked() {
+                copy_log = true;
+            }
+        });
     });
+    if copy_log {
+        let text = crate::logging::recent_log(app.backend.data_dir(), 300);
+        ui.ctx().copy_text(text);
+        app.toast("Log copied to clipboard");
+    }
     if check {
         if let Some(updater) = updater {
             updater.check();

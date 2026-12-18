@@ -135,3 +135,61 @@ impl Write for Tee {
         Ok(())
     }
 }
+
+/// Read up to the last `max_lines` of `notmusic.log` (falling back to `notmusic.prev.log`
+/// if the current log is missing or empty) for diagnostic clipboard copy.
+pub fn recent_log(dir: &Path, max_lines: usize) -> String {
+    let header = format!(
+        "notMusic {} ({}/{})",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
+    let primary = dir.join("notmusic.log");
+    let fallback = dir.join("notmusic.prev.log");
+    let raw = std::fs::read_to_string(&primary)
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| std::fs::read_to_string(&fallback).ok())
+        .unwrap_or_default();
+    if raw.trim().is_empty() {
+        return format!("{header}\n(no log entries recorded yet)");
+    }
+    let lines: Vec<&str> = raw.lines().collect();
+    let start = lines.len().saturating_sub(max_lines);
+    let tail = lines[start..].join("\n");
+    format!("{header}\n{tail}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::recent_log;
+
+    #[test]
+    fn recent_log_truncates_to_tail_and_includes_header() {
+        let dir = std::env::temp_dir().join(format!("notmusic-log-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("notmusic.log"), "line1\nline2\nline3\nline4\n").unwrap();
+
+        let out = recent_log(&dir, 2);
+        assert!(out.starts_with("notMusic "));
+        assert!(out.contains("line3\nline4"));
+        assert!(!out.contains("line1"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recent_log_falls_back_to_prev_log() {
+        let dir = std::env::temp_dir().join(format!("notmusic-log-prev-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("notmusic.prev.log"), "prev-error: UNPLAYABLE\n").unwrap();
+
+        let out = recent_log(&dir, 50);
+        assert!(out.contains("prev-error: UNPLAYABLE"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

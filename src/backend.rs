@@ -1324,13 +1324,29 @@ impl Backend {
         Ok(shared)
     }
 
-    /// Resolves a fresh URL from the same source and format, for a download that got a 403.
+    /// Resolves a fresh URL when a download hits HTTP 403.
+    ///
+    /// For `VisionOs`, first refresh `visitorData` (a flagged visitor ID is a common
+    /// cause of mid-stream 403s). Also mark `VISIONOS_CAPPED` so if `VisionOs` still
+    /// fails, `recover()` escalates to `WebMusic` or `YtDlp` instead of looping on
+    /// the same capped source.
     fn refresher(&self, source: Source, video_id: &str, format: stream::Format, track: Option<Track>) -> stream::Refresh {
         let (this, id) = (self.clone(), video_id.to_owned());
         Arc::new(move || {
             let (this, id, track) = (this.clone(), id.clone(), track.clone());
             let format = format.clone();
             Box::pin(async move {
+                if matches!(source, Source::VisionOs) {
+                    let already_capped = VISIONOS_CAPPED.swap(true, Ordering::Relaxed);
+                    if already_capped {
+                        anyhow::bail!("visionOS stream hit 403 again; escalating to fallback");
+                    }
+                    log::info!("visionOS stream hit 403 for {id}; refreshing visitor data");
+                    let vd = this.api.visitor_data(true).await?;
+                    let s = innertube::audio_stream(&this.http(), &id, &vd, format == stream::Format::Opus).await?;
+                    anyhow::ensure!(stream::Format::from_opus(s.opus) == format, "the stream changed format");
+                    return Ok(s.url);
+                }
                 let s = this.resolve_from(source, &id, format.clone(), track.as_ref()).await?;
                 // The buffer is laid out for the format it started with.
                 anyhow::ensure!(s.format == format, "the stream changed format");
@@ -1410,19 +1426,39 @@ impl Backend {
             }
         }
         let opus = if best { stream::Format::Aac } else { stream::Format::Opus };
-        match self.resolve_from(Source::VisionOs, video_id, opus, None).await {
-            Ok(s) => Ok((Source::VisionOs, s)),
-            // Age-restricted or Premium-only: only signed-in web players get it.
-            Err(e) if needs_account(&e) => {
-                log::info!("{video_id} needs a signed-in player ({e:#})");
-                let session = self.api.account().ok_or_else(|| anyhow::anyhow!("sign in to play this song"))?;
-                if self.is_premium(&session).await {
-                    match self.resolve_from(Source::WebMusic, video_id, stream::Format::Aac, None).await {
-                        Ok(s) => return Ok((Source::WebMusic, s)),
-                        Err(e) => log::warn!("web music player failed ({e:#}); using yt-dlp"),
+        let visionos_capped = VISIONOS_CAPPED.load(Ordering::Relaxed);
+        let res = if visionos_capped {
+            Err(anyhow::anyhow!("visionOS hit 403 earlier"))
+        } else {
+            self.resolve_from(Source::VisionOs, video_id, opus.clone(), None)
+                .await
+                .map(|s| (Source::VisionOs, s))
+        };
+        match res {
+            Ok(res) => Ok(res),
+            // Age-restricted, Premium-only, or visionOS capped at 1 MiB: try signed-in web player, then yt-dlp (even anonymously).
+            Err(e) if needs_account(&e) || visionos_capped || self.api.account().is_some() => {
+                if let Some(session) = self.api.account() {
+                    log::info!("{video_id} trying signed-in fallback ({e:#})");
+                    if self.is_premium(&session).await || solver_ready {
+                        match self.resolve_from(Source::WebMusic, video_id, stream::Format::Aac, None).await {
+                            Ok(s) => return Ok((Source::WebMusic, s)),
+                            Err(e) => log::warn!("web music player failed ({e:#}); using yt-dlp"),
+                        }
                     }
+                } else {
+                    log::info!("{video_id} trying anonymous yt-dlp fallback ({e:#})");
                 }
-                Ok((Source::YtDlp, self.resolve_from(Source::YtDlp, video_id, stream::Format::Aac, None).await?))
+                match self.resolve_from(Source::YtDlp, video_id, stream::Format::Aac, None).await {
+                    Ok(s) => Ok((Source::YtDlp, s)),
+                    Err(yt_err) if visionos_capped && !needs_account(&e) => {
+                        log::warn!("{video_id}: yt-dlp fallback failed ({yt_err:#}); falling back to visionOS");
+                        self.resolve_from(Source::VisionOs, video_id, opus, None)
+                            .await
+                            .map(|s| (Source::VisionOs, s))
+                    }
+                    Err(yt_err) => Err(yt_err),
+                }
             }
             Err(e) => Err(e),
         }
@@ -1442,19 +1478,21 @@ impl Backend {
             ranging: stream::Ranging::Query,
             data: None,
         };
-        Ok(match source {
+        let resolved = match source {
             Source::VisionOs => plain(self.visionos_stream(video_id, format == stream::Format::Opus).await?, innertube::UA),
             Source::WebMusic => {
                 let session = self.api.account().ok_or_else(|| anyhow::anyhow!("signed out"))?;
                 plain(session.audio_stream(&self.http(), &self.jsc, video_id).await?, webmusic::UA)
             }
             Source::YtDlp => {
-                let session = self.api.account().ok_or_else(|| anyhow::anyhow!("sign in to play this song"))?;
-                let s = ytdlp::resolve(&self.http(), &self.data_dir, &session.cookie, video_id).await?;
-                // Cookies Google replaced while yt-dlp used the session.
-                self.api.keep(&session, s.replaced.iter().map(String::as_str));
+                let session = self.api.account();
+                let s = ytdlp::resolve(&self.http(), &self.data_dir, session.as_ref().map(|s| s.cookie.as_str()), video_id).await?;
+                if let Some(session) = session {
+                    // Cookies Google replaced while yt-dlp used the session.
+                    self.api.keep(&session, s.replaced.iter().map(String::as_str));
+                }
                 // yt-dlp's JSON doesn't carry YouTube's loudness figure.
-                ResolvedStream { url: s.url, size: s.size, duration_ms: s.duration_ms, user_agent: s.user_agent, loudness_db: None, format: stream::Format::Aac, info: None, ranging: stream::Ranging::Query, data: None }
+                ResolvedStream { url: s.url, size: s.size, duration_ms: s.duration_ms, user_agent: s.user_agent, loudness_db: None, format: stream::Format::from_opus(s.opus), info: None, ranging: stream::Ranging::Query, data: None }
             }
             Source::HiRes => {
                 let track = track.ok_or_else(|| anyhow::anyhow!("no song to look up"))?;
@@ -1462,7 +1500,12 @@ impl Backend {
                 anyhow::ensure!(!sources.is_empty(), "no hi-res source is set");
                 self.from_hires(&sources, track).await.ok_or_else(|| anyhow::anyhow!("no hi-res source has a copy"))?
             }
-        })
+        };
+        if !matches!(source, Source::HiRes) && innertube::url_expired(&resolved.url, 60) {
+            log::warn!("{source:?} returned an expired stream URL for {video_id}");
+            anyhow::bail!("the stream URL returned by {source:?} is already expired");
+        }
+        Ok(resolved)
     }
 
     /// The first of the listener's addons that holds `track`. Every source is asked at
@@ -1554,7 +1597,17 @@ impl Backend {
                 // A stale/flagged visitor ID is the usual cause; retry once with a fresh one.
                 log::info!("visionOS player: {e:#}; retrying with new visitor data");
                 let vd = self.api.visitor_data(true).await?;
-                innertube::audio_stream(&self.http(), video_id, &vd, opus).await
+                match innertube::audio_stream(&self.http(), video_id, &vd, opus).await {
+                    Ok(s) => Ok(s),
+                    Err(e2) if !needs_account(&e2) && !crate::proxy::prefer_ipv4() => {
+                        log::info!("visionOS player: {e2:#}; retrying over IPv4");
+                        let v4 = crate::proxy::http_ipv4();
+                        let s = innertube::audio_stream(&v4, video_id, &vd, opus).await?;
+                        crate::proxy::set_prefer_ipv4(&self.data_dir, true);
+                        Ok(s)
+                    }
+                    Err(e2) => Err(e2),
+                }
             }
         }
     }
@@ -1667,6 +1720,8 @@ fn reports_plays() -> bool {
     std::env::var_os("YTM_BACKGROUND").is_none() || std::env::var_os("YTM_REPORT_PLAYS").is_some()
 }
 
+static VISIONOS_CAPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 #[derive(Clone, Copy, Debug)]
 enum Source {
     VisionOs,
@@ -1674,6 +1729,37 @@ enum Source {
     YtDlp,
     /// The listener's own addon server (see `hires`).
     HiRes,
+}
+
+/// Run `primary`; if it fails or takes longer than `delay`, start `secondary` in
+/// parallel and return whichever succeeds first.
+async fn race_hedged<T, F1, F2>(delay: std::time::Duration, primary: F1, secondary: F2) -> anyhow::Result<T>
+where
+    F1: std::future::Future<Output = anyhow::Result<T>>,
+    F2: std::future::Future<Output = anyhow::Result<T>>,
+{
+    tokio::pin!(primary);
+    let primary_err = tokio::select! {
+        res = &mut primary => match res {
+            Ok(v) => return Ok(v),
+            Err(e) => Some(e),
+        },
+        _ = tokio::time::sleep(delay) => None,
+    };
+    if let Some(err) = primary_err {
+        return secondary.await.map_err(|_| err);
+    }
+    tokio::pin!(secondary);
+    tokio::select! {
+        res = &mut primary => match res {
+            Ok(v) => Ok(v),
+            Err(e) => secondary.await.map_err(|_| e),
+        },
+        res = &mut secondary => match res {
+            Ok(v) => Ok(v),
+            Err(e2) => primary.await.map_err(|e1| anyhow::anyhow!("{e1:#}; fallback: {e2:#}")),
+        },
+    }
 }
 
 struct ResolvedStream {
@@ -1766,5 +1852,44 @@ mod explore_tests {
         assert!(!saved_playlist_visible(&item("SE", "Auto playlist • 0 episodes")));
         assert!(saved_playlist_visible(&item("SE", "Auto playlist • 2 episodes")));
         assert!(saved_playlist_visible(&item("PLcustom", "Playlist")));
+    }
+
+    #[test]
+    fn race_hedged_uses_fast_fallback_when_primary_slow_or_failed() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        rt.block_on(async {
+            let fast_primary = race_hedged(
+                std::time::Duration::from_millis(50),
+                async { Ok::<_, anyhow::Error>("primary") },
+                async {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                    Ok("secondary")
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(fast_primary, "primary");
+
+            let slow_primary = race_hedged(
+                std::time::Duration::from_millis(10),
+                async {
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                    Ok::<_, anyhow::Error>("primary")
+                },
+                async { Ok("secondary") },
+            )
+            .await
+            .unwrap();
+            assert_eq!(slow_primary, "secondary");
+
+            let failed_primary = race_hedged(
+                std::time::Duration::from_millis(50),
+                async { Err::<&str, _>(anyhow::anyhow!("boom")) },
+                async { Ok("secondary") },
+            )
+            .await
+            .unwrap();
+            assert_eq!(failed_primary, "secondary");
+        });
     }
 }

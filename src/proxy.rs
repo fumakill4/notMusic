@@ -61,6 +61,10 @@ pub fn init(data_dir: &Path) {
         Ok(v) => Setting::Custom(v),
         Err(_) => load(data_dir),
     };
+    if !data_dir.as_os_str().is_empty() && data_dir.join("prefer_ipv4").exists() {
+        PREFER_IPV4.store(true, std::sync::atomic::Ordering::Relaxed);
+        log::info!("network: preferring IPv4 (remembered)");
+    }
     if let Some(p) = s.resolve() {
         log::info!("proxy: {} ({})", s.label(), redact(&p));
     }
@@ -129,7 +133,38 @@ pub fn apply(b: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
 /// Tor gives each SOCKS username a circuit of its own, so a new name is a new exit.
 /// 0 = no name (the proxy's own choice).
 static CIRCUIT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static PREFER_IPV4: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static HTTP: std::sync::RwLock<Option<reqwest::Client>> = std::sync::RwLock::new(None);
+
+/// Whether the network layer is currently preferring IPv4.
+pub fn prefer_ipv4() -> bool {
+    PREFER_IPV4.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Enable or disable IPv4 preference, persisting the choice to `data_dir` and
+/// resetting the shared HTTP pool so subsequent requests pick it up immediately.
+pub fn set_prefer_ipv4(data_dir: &Path, on: bool) {
+    let prev = PREFER_IPV4.swap(on, std::sync::atomic::Ordering::Relaxed);
+    if prev != on {
+        *HTTP.write().unwrap() = None;
+        log::info!("network: IPv4 preference set to {on}");
+    }
+    if data_dir.as_os_str().is_empty() {
+        return;
+    }
+    let marker = data_dir.join("prefer_ipv4");
+    if on {
+        let _ = std::fs::create_dir_all(data_dir);
+        let _ = std::fs::write(&marker, b"1");
+    } else {
+        let _ = std::fs::remove_file(&marker);
+    }
+}
+
+/// Build an IPv4-bound client for fallback retries without mutating global state first.
+pub fn http_ipv4() -> reqwest::Client {
+    build_for_mode(CIRCUIT.load(std::sync::atomic::Ordering::Relaxed), true)
+}
 
 /// The client for YouTube Music and its streams. It's rebuilt when `new_circuit`
 /// picks another exit: pooled connections would otherwise stay on the old one.
@@ -141,7 +176,11 @@ pub fn http() -> reqwest::Client {
 }
 
 fn build_for(n: u32) -> reqwest::Client {
-    let b = match (n, active().resolve()) {
+    build_for_mode(n, prefer_ipv4())
+}
+
+fn build_for_mode(n: u32, ipv4: bool) -> reqwest::Client {
+    let mut b = match (n, active().resolve()) {
         (1.., Some(mut p)) => {
             let _ = p.set_username(&format!("ytm-rs-{n}"));
             let _ = p.set_password(Some("x"));
@@ -149,6 +188,9 @@ fn build_for(n: u32) -> reqwest::Client {
         }
         _ => apply(reqwest::Client::builder()),
     };
+    if ipv4 {
+        b = b.local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
+    }
     b.connect_timeout(Duration::from_secs(if active().resolve().is_some() { 15 } else { 5 }))
         .pool_idle_timeout(Duration::from_secs(30))
         // A server that stops sending mid-response; streams have their own, tighter check.
@@ -502,5 +544,22 @@ mod tests {
         assert!(parse("not a url at all").is_err());
         let u = parse("http://me:secret@host:3128").unwrap();
         assert_eq!(redact(&u), "http://me:•••@host:3128");
+    }
+
+    #[test]
+    fn ipv4_preference_persists_and_clears() {
+        let dir = std::env::temp_dir().join(format!("notmusic-ipv4-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        set_prefer_ipv4(&dir, true);
+        assert!(prefer_ipv4());
+        assert!(dir.join("prefer_ipv4").exists());
+
+        // Building an explicit IPv4 client succeeds.
+        let _c = http_ipv4();
+
+        set_prefer_ipv4(&dir, false);
+        assert!(!prefer_ipv4());
+        assert!(!dir.join("prefer_ipv4").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
