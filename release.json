@@ -7,9 +7,18 @@
   "artifacts": [
     {
       "platform": "macos",
+      "arch": "arm64",
       "name": "NotMusic-v2.0.1-macos-arm64.dmg",
       "sha256": "4fa88fb6a4541a073eb11dab114258e3a3dbe1b39d181b6aa2e28371c3786a78",
       "minimumOS": "macOS 11.0",
+      "installation": "mount-and-copy-to-Applications"
+    },
+    {
+      "platform": "macos",
+      "arch": "x86_64",
+      "name": "NotMusic-v2.0.1-macos-x86_64.dmg",
+      "sha256": "40c34c2b717beb6f0e6509a685b286d4272a80cf0dea044c6a451275353a11df",
+      "minimumOS": "macOS 10.14",
       "installation": "mount-and-copy-to-Applications"
     }
   ]

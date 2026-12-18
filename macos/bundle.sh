@@ -34,7 +34,8 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks"
 cp "$bin" "$app/Contents/MacOS/notmusic"
 chmod 755 "$app/Contents/MacOS/notmusic"
-sed -e "s/@VERSION@/$version/g" -e "s/@BUILD@/$build/g" "$here/Info.plist" > "$app/Contents/Info.plist"
+min_os=${NOTMUSIC_MIN_OS:-11.0}
+sed -e "s/@VERSION@/$version/g" -e "s/@BUILD@/$build/g" -e "s/@MIN_OS@/$min_os/g" "$here/Info.plist" > "$app/Contents/Info.plist"
 
 # Matching glyph alpha masks let the native glass stay continuous while text and
 # icons underneath remain crisp (instead of creating rectangular clear patches).
