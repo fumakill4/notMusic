@@ -9,7 +9,7 @@
       "platform": "macos",
       "arch": "arm64",
       "name": "NotMusic-v2.0.1-macos-arm64.dmg",
-      "sha256": "04420113c919dd36f2289b65863e92a3533ab1431489e3cda6021cada16b3dae",
+      "sha256": "877b72c7af6dd08bc9c454b17630ddf0d85500c65e4c5d80d9df586ce3fc32d8",
       "minimumOS": "macOS 11.0",
       "installation": "mount-and-copy-to-Applications"
     },
@@ -17,7 +17,7 @@
       "platform": "macos",
       "arch": "x86_64",
       "name": "NotMusic-v2.0.1-macos-x86_64.dmg",
-      "sha256": "25975e2925479e5392669f35bffc9832e339bebb47334ee5a67222564fee31a5",
+      "sha256": "c1d3e9202c0caabcb672ae814ae07c003a3e6fc38cc72c3989b63660421af18d",
       "minimumOS": "macOS 10.14",
       "installation": "mount-and-copy-to-Applications"
     }

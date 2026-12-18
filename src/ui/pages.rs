@@ -1405,6 +1405,12 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
         divider(ui);
         setting_row(ui, "Hi-Res audio", Some("Addon servers that serve hi-res copies of songs. When one has the song, its copy plays instead of YouTube's, and its quality shows in the player."), |_| {});
         divider(ui);
+        setting_row(ui, "Built-in Hi-Res source", Some("Use https://notmusic.i729.my.id when available."), |ui| {
+            if toggle(ui, &mut app.builtin_hires, "Built-in Hi-Res source").changed() {
+                app.backend.set_hires_source(&live_sources(app));
+            }
+        });
+        divider(ui);
         ui.add_space(12.0);
         hires_sources_editor(app, ui);
         ui.add_space(10.0);
@@ -1452,7 +1458,7 @@ fn hires_sources_editor(app: &mut App, ui: &mut Ui) {
         }
         if resp.lost_focus() {
             let link = app.hires_draft.trim().to_owned();
-            if !link.is_empty() && !app.hires_sources.iter().any(|s| s.trim() == link) {
+            if !link.is_empty() && link != super::BUILTIN_HIRES_URL && !app.hires_sources.iter().any(|s| s.trim() == link) {
                 app.hires_sources.push(link);
                 app.backend.set_hires_source(&live_sources(app));
             }
@@ -1469,7 +1475,17 @@ fn hires_sources_editor(app: &mut App, ui: &mut Ui) {
 
 /// The non-empty links as one newline-separated list, the way the backend reads them.
 fn live_sources(app: &App) -> String {
-    app.hires_sources.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n")
+    let mut all = Vec::new();
+    if app.builtin_hires {
+        all.push(super::BUILTIN_HIRES_URL);
+    }
+    all.extend(
+        app.hires_sources
+            .iter()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty() && *s != super::BUILTIN_HIRES_URL),
+    );
+    all.join("\n")
 }
 
 /// Settings › Downloads.

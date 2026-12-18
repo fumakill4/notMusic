@@ -88,6 +88,8 @@ pub enum NpTab {
     Art,
 }
 
+pub(super) const BUILTIN_HIRES_URL: &str = "https://notmusic.i729.my.id";
+
 /// User intents collected while drawing; applied after the frame's UI pass.
 pub enum Action {
     Play(Vec<Track>, usize),
@@ -401,6 +403,7 @@ pub struct App {
     signature_waiting: std::collections::HashSet<String>,
     /// Settings › Playback: the listener's hi-res addon links, in the order given.
     hires_sources: Vec<String>,
+    builtin_hires: bool,
     /// The "+ Add a source" row is open.
     hires_adding: bool,
     /// What's typed in that row, before it's added.
@@ -593,9 +596,20 @@ impl App {
         // Before any request: a song started at launch (dev hooks) must see this setting.
         backend.set_high_quality(get("high_quality").is_none_or(|v| v == "1"));
         // Before any request: a song started at launch must see the hi-res source too.
+        let builtin_hires = get("builtin_hires").is_none_or(|v| v == "1");
         let hires_source = get("hires_source").unwrap_or_default();
-        let hires_sources: Vec<String> = hires_source.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect();
-        backend.set_hires_source(&hires_sources.join("\n"));
+        let hires_sources: Vec<String> = hires_source
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && *l != BUILTIN_HIRES_URL)
+            .map(str::to_owned)
+            .collect();
+        let mut active_hires = Vec::new();
+        if builtin_hires {
+            active_hires.push(BUILTIN_HIRES_URL);
+        }
+        active_hires.extend(hires_sources.iter().map(String::as_str));
+        backend.set_hires_source(&active_hires.join("\n"));
         let prefer_atmos = get("prefer_atmos").is_some_and(|v| v == "1");
         backend.set_prefer_atmos(prefer_atmos);
         backend.request(Req::Home(None));
@@ -732,6 +746,7 @@ impl App {
             signature_missed: Default::default(),
             signature_waiting: Default::default(),
             hires_sources,
+            builtin_hires,
             hires_adding: false,
             hires_draft: String::new(),
             hires_focus: false,
@@ -1492,6 +1507,7 @@ impl eframe::App for App {
         storage.set_string("reactive_bg", b(self.reactive_bg));
         storage.set_string("signature_api", self.signature_api.clone());
         storage.set_string("hires_source", self.hires_sources.join("\n"));
+        storage.set_string("builtin_hires", b(self.builtin_hires));
         storage.set_string("prefer_atmos", b(self.prefer_atmos));
         storage.set_string("sponsorblock", b(self.sponsorblock));
         storage.set_string("crossfade", b(self.crossfade));

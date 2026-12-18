@@ -917,7 +917,7 @@ pub(super) fn options_menu_faded(app: &mut App, ui: &mut Ui, rect: Rect, track: 
         }
         // Quality toggle at the bottom: revert when hi-res is playing, upgrade when not.
         let hires_playing = app.audio_info.as_ref().is_some_and(|(_, i)| i.lossless() || i.atmos);
-        if hires_playing || !app.hires_sources.is_empty() {
+        if hires_playing || app.builtin_hires || !app.hires_sources.is_empty() {
             menu_divider(ui);
             if hires_playing {
                 if widgets::menu_action(ui, Some(icon::MUSIC), "Revert quality") {

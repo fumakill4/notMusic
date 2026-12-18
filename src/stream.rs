@@ -584,13 +584,25 @@ pub fn decoder(shared: Arc<Shared>, seekable: bool) -> anyhow::Result<TrackDecod
                 .with_seekable(seekable)
                 .with_mime_type("audio/mp4")
                 .with_hint("m4a");
-            Ok(TrackDecoder::Rodio(builder.build()?))
+            match builder.build() {
+                Ok(d) => Ok(TrackDecoder::Rodio(d)),
+                Err(e) if shared.error().is_none() => {
+                    let retry = rodio::Decoder::builder()
+                        .with_data(StreamReader::new(shared))
+                        .with_byte_len(size)
+                        .with_seekable(seekable)
+                        .build()
+                        .map_err(|_| e)?;
+                    Ok(TrackDecoder::Rodio(retry))
+                }
+                Err(e) => Err(e.into()),
+            }
         }
         Format::File { ref hint, ref mime } => {
             let hint = *hint;
             let mime = mime.clone();
             let builder = rodio::Decoder::builder()
-                .with_data(StreamReader::new(shared))
+                .with_data(StreamReader::new(shared.clone()))
                 .with_byte_len(size)
                 .with_seekable(seekable)
                 .with_hint(hint);
@@ -598,7 +610,19 @@ pub fn decoder(shared: Arc<Shared>, seekable: bool) -> anyhow::Result<TrackDecod
                 Some(mime) => builder.with_mime_type(mime),
                 None => builder,
             };
-            Ok(TrackDecoder::Rodio(builder.build()?))
+            match builder.build() {
+                Ok(d) => Ok(TrackDecoder::Rodio(d)),
+                Err(e) if shared.error().is_none() => {
+                    let retry = rodio::Decoder::builder()
+                        .with_data(StreamReader::new(shared))
+                        .with_byte_len(size)
+                        .with_seekable(seekable)
+                        .build()
+                        .map_err(|_| e)?;
+                    Ok(TrackDecoder::Rodio(retry))
+                }
+                Err(e) => Err(e.into()),
+            }
         }
     }
 }

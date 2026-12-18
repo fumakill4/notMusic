@@ -1094,6 +1094,7 @@ impl Backend {
         };
         // If the song's audio won't start after all, the music video plays instead.
         let fallback = song.is_some().then(|| (self.clone(), listed.to_owned(), report));
+        let fallback_hires = (self.clone(), video_id.to_owned(), listed.to_owned(), report, song.clone());
         if let Some(song) = song {
             log::info!("play {listed} as its song {video_id}");
             // Carried over, the UI has it already.
@@ -1156,6 +1157,13 @@ impl Backend {
                     log::warn!("{listed}'s song won't start ({e}); playing the music video");
                     let _ = tx.send(Resp::PlayingAs { generation, listed: listed.clone(), song: None });
                     this.request(Req::Play { video_id: listed, generation, at, report, song_of: None, song: None, track: None });
+                    wake();
+                }
+                None if shared2.info.is_some() => {
+                    let (this, vid, listed, report, song) = fallback_hires;
+                    log::warn!("hi-res stream for {vid} failed to decode ({e}); falling back to YouTube");
+                    this.revert_quality(&vid);
+                    this.request(Req::Play { video_id: listed, generation, at, report, song_of: None, song, track: None });
                     wake();
                 }
                 None => {
