@@ -34,7 +34,13 @@ These screenshots come from notMusic running on macOS and iOS.
 
 ### iOS
 
-<p align="center"><img src="docs/readme/notmusic-ios.jpg" alt="notMusic for iOS browsing music with its compact player and tab bar" width="360"></p>
+<p align="center">
+  <img src="docs/readme/notmusic-ios-home.jpg" alt="notMusic for iOS Home screen with mini-player and Liquid Glass tab bar" width="175">
+  <img src="docs/readme/notmusic-ios-player.jpg" alt="notMusic for iOS Default Now Playing screen" width="175">
+  <img src="docs/readme/notmusic-ios-poster.jpg" alt="notMusic for iOS Poster skin with expressive synced lyrics" width="175">
+  <img src="docs/readme/notmusic-ios-vinyl.jpg" alt="notMusic for iOS Vinyl turntable skin" width="175">
+  <img src="docs/readme/notmusic-ios-tapedeck.jpg" alt="notMusic for iOS Tape Deck reel-to-reel skin" width="175">
+</p>
 
 ## What it can do
 
