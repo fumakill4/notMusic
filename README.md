@@ -11,7 +11,6 @@
   </p>
 
   <p>
-    <a href="https://discord.gg/cWQSGjpXM">Community</a> ·
     <a href="https://github.com/fumakill4/notMusic/releases/latest">Get notMusic</a> ·
     <a href="#what-it-can-do">Features</a> ·
     <a href="#run-notmusic">Install</a> ·
@@ -101,6 +100,8 @@ Bug reports and pull requests are welcome. For a useful report, include your OS,
 
 ## Acknowledgements
 
+- [BitChord](https://github.com/kushagrasinghx/BitChord) by [Kushagra Singh (@kushagrasinghx)](https://github.com/kushagrasinghx) and [contributors](https://github.com/dabestakoh/ReChord/blob/main/MAINTAINERS.md) (GPL-3.0) — Code foundation of ⁿᵒᵗMusic (core architecture, playback, lyrics, AutoMix, Listen Together, Android TV base, and upstream releases).
+- [Mochy Music](https://github.com/realidkroo/Mochy-Music) by [@realidkroo](https://github.com/realidkroo) (GPL-3.0) — Original design inspiration for the Vinyl (black) and Poster skin concepts. ⁿᵒᵗMusic keeps full credit intact
 - [Jacky Chan's BitChord PC Continued](https://github.com/jackychan4891/BitChord-PC-Continued) — the original PC application in this desktop project lineage.
 - [LoserDenji's Bitchord Desktop Revived](https://github.com/LoserDenji/Bitchord-Desktop-Revived) — continued desktop development. The notMusic macOS DMG was adapted from their DMG package; its branding and contents were changed for notMusic.
 - [egui](https://github.com/emilk/egui), [rodio](https://github.com/RustAudio/rodio) and Symphonia — interface and audio components used by this project.
